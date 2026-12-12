@@ -11,7 +11,6 @@ pipeline {
     environment {
         REPORT_FILE = 'test-report.json'
         RECEIVER_URL = 'http://host.docker.internal:5001/report'
-        TEST_EXIT_CODE = '0'
     }
 
     stages {
