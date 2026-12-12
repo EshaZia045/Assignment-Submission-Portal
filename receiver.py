@@ -23,5 +23,5 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"saved")
 
 if __name__ == "__main__":
-    print("Receiver listening on http://127.0.0.1:5001/report")
-    HTTPServer(("127.0.0.1", 5001), Handler).serve_forever()
+    print("Receiver listening on http://0.0.0.0:5001/report")
+    HTTPServer(("0.0.0.0", 5001), Handler).serve_forever()
