@@ -122,7 +122,7 @@ def create_app(data_file="submissions.json"):
         if request.method == "POST":
             form = {k: request.form.get(k, "").strip() for k in LABELS}
             for k, label in LABELS.items():
-                if not form[k]:
+                if not form[k] and k != "reg_no":
                     errors.append(f"{label} is required")
             if form["url"] and not is_valid_url(form["url"]):
                 errors.append("Submission URL is invalid")
