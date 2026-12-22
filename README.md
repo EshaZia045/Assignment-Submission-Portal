@@ -1,3 +1,26 @@
+# Assignment Submission Portal (CSC418 Lab Final)
+
+## Run with Docker
+```bash
+docker build -t assignment-portal .
+docker volume create portal-data
+docker run -d --name portal -p 5000:5000 -v portal-data:/data assignment-portal
+docker run --rm assignment-portal python -m pytest -v -p no:cacheprovider
+docker rm -f portal
+```
+
+## Run with Docker Compose
+```bash
+docker compose up -d --build
+docker compose run --rm test
+docker compose down      # keeps the data
+docker compose down -v   # DELETES the data volume
+```
+
+Settings: `DATA_DIR` (data folder) and `PORT`. The pipeline is in `Jenkinsfile`.
+
+---
+
 # Assignment Submission Portal (CSC418 Lab Midterm)
 
 A small Flask app where students submit their name, registration number, assignment
@@ -17,7 +40,7 @@ pip install -r requirements.txt
 ```bash
 python app.py
 ```
-Open http://127.0.0.1:5000. Valid submissions are saved to `submissions.json`.
+Open http://127.0.0.1:5000. Valid submissions are saved to `data/submissions.json`.
 
 ## Run the tests
 

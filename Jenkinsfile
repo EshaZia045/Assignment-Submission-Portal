@@ -1,123 +1,75 @@
-
 pipeline {
-    agent {
-        label 'fa23-bse-045-linux'
-    }
-
-    options {
-        timestamps()
-    }
-
-    environment {
-        REPORT_FILE = 'test-report.json'
-        RECEIVER_URL = 'http://host.docker.internal:5001/report'
-    }
+    agent any
+    options { disableConcurrentBuilds() }
+    triggers { githubPush() }
 
     stages {
-        stage('Checkout') {
+        stage('Docker Versions') {
             steps {
-                checkout scm
+                sh 'docker version'
+                sh 'docker compose version'
             }
         }
-
-        stage('Environment Check') {
+        stage('Build') {
+            steps {
+                sh 'docker build -t assignment-portal:$GIT_COMMIT .'
+            }
+        }
+        stage('Test with Docker') {
             steps {
                 sh '''
-                    echo "Job Name: ${JOB_NAME}"
-                    echo "Build Number: ${BUILD_NUMBER}"
-                    echo "Agent Name: ${NODE_NAME}"
-                    python3 --version
+                    rm -rf reports && mkdir reports
+                    set +e
+                    docker run --name portal-test-run-$BUILD_NUMBER assignment-portal:$GIT_COMMIT \
+                        python -m pytest -v -p no:cacheprovider --junitxml=/tmp/results.xml
+                    code=$?
+                    docker cp portal-test-run-$BUILD_NUMBER:/tmp/results.xml reports/docker.xml
+                    exit $code
                 '''
             }
         }
-
-        stage('Install Dependencies') {
+        stage('Test with Compose') {
             steps {
                 sh '''
-                    python3 -m venv venv
-                    . venv/bin/activate
-                    pip install --upgrade pip
-                    pip install -r requirements.txt
-                    pip install pytest pytest-json-report
+                    set +e
+                    IMAGE_TAG=$GIT_COMMIT docker compose run --name portal-test-compose-$BUILD_NUMBER test \
+                        python -m pytest -v -p no:cacheprovider --junitxml=/tmp/results.xml
+                    code=$?
+                    docker cp portal-test-compose-$BUILD_NUMBER:/tmp/results.xml reports/compose.xml
+                    exit $code
                 '''
             }
         }
-
-        stage('Test') {
+        stage('Deploy') {
             steps {
-                script {
-                    env.TEST_EXIT_CODE = sh(
-                        script: '. venv/bin/activate && python -m pytest -v --junitxml=junit.xml',
-                        returnStatus: true
-                    ).toString()
+                sh 'IMAGE_TAG=$GIT_COMMIT docker compose up -d --no-build portal'
+                sh 'docker tag assignment-portal:$GIT_COMMIT assignment-portal:latest'
+            }
+        }
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub',
+                        usernameVariable: 'DH_USER', passwordVariable: 'DH_TOKEN')]) {
+                    sh '''
+                        echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+                        docker tag assignment-portal:$GIT_COMMIT "$DH_USER/assignment-portal:$GIT_COMMIT"
+                        docker push "$DH_USER/assignment-portal:$GIT_COMMIT"
+                    '''
                 }
             }
         }
-
-        stage('Generate Report') {
+        stage('Health Check') {
             steps {
                 sh '''
-                    . venv/bin/activate
-                    python3 - <<'PY'
-import json
-import os
-import datetime
-import xml.etree.ElementTree as ET
-
-report = {
-    "student_reg": "FA23-BSE-045",
-    "job_name": os.environ.get("JOB_NAME", ""),
-    "build_number": os.environ.get("BUILD_NUMBER", ""),
-    "agent_name": os.environ.get("NODE_NAME", ""),
-    "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    "total_tests": 0,
-    "passed": 0,
-    "failed": 0,
-    "status": "PASSED"
-}
-
-if os.path.exists("junit.xml"):
-    root = ET.parse("junit.xml").getroot()
-    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
-
-    for suite in suites:
-        tests = int(suite.attrib.get("tests", 0))
-        failures = int(suite.attrib.get("failures", 0))
-        errors = int(suite.attrib.get("errors", 0))
-        skipped = int(suite.attrib.get("skipped", 0))
-
-        report["total_tests"] += tests
-        report["failed"] += failures + errors
-        report["passed"] += tests - failures - errors - skipped
-
-report["status"] = (
-    "FAILED"
-    if report["failed"] > 0 or os.environ.get("TEST_EXIT_CODE", "0") != "0"
-    else "PASSED"
-)
-
-with open(os.environ["REPORT_FILE"], "w") as f:
-    json.dump(report, f, indent=2)
-
-print(json.dumps(report, indent=2))
-PY
-                '''
-            }
-        }
-
-        stage('Archive Artifacts') {
-            steps {
-                archiveArtifacts artifacts: 'test-report.json,junit.xml',
-                                 allowEmptyArchive: true
-            }
-        }
-
-        stage('Send Report') {
-            steps {
-                sh '''
-                    curl -sS -X POST "${RECEIVER_URL}" \
-                    -H "Content-Type: application/json" \
-                    --data-binary "@${REPORT_FILE}"
+                    id=$(docker compose ps -q portal)
+                    for i in $(seq 1 30); do
+                        state=$(docker inspect -f '{{.State.Health.Status}}' "$id")
+                        echo "Attempt $i: $state"
+                        [ "$state" = "healthy" ] && break
+                        sleep 2
+                    done
+                    [ "$state" = "healthy" ]
+                    curl -fsS -o /dev/null -w "HTTP %{http_code}\\n" http://host.docker.internal:5000/
                 '''
             }
         }
@@ -125,11 +77,9 @@ PY
 
     post {
         always {
-            script {
-                if (env.TEST_EXIT_CODE != '0') {
-                    currentBuild.result = 'FAILURE'
-                }
-            }
+            junit testResults: 'reports/*.xml', allowEmptyResults: true
+            sh 'docker rm -f portal-test-run-$BUILD_NUMBER portal-test-compose-$BUILD_NUMBER || true'
+            sh 'docker logout || true'
         }
     }
 }

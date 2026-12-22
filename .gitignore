@@ -4,3 +4,6 @@ submissions.json
 raw-results.json
 test-report.json
 summary.txt
+
+data/
+reports/

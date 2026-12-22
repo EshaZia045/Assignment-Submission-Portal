@@ -1,0 +1,12 @@
+.git
+.github
+venv
+**/__pycache__
+.pytest_cache
+data
+reports
+submissions.json
+raw-results.json
+test-report.json
+junit.xml
+summary.txt

@@ -24,6 +24,7 @@ def test_missing_registration_number_is_rejected(client):
     r = client.post("/", data=data)
     assert r.status_code == 400
     assert "Registration number is required" in r.get_data(as_text=True)
+    assert "Assignment 1" not in client.get("/").get_data(as_text=True)
 
 def test_invalid_url_is_rejected_and_not_saved(client):
     data = {**VALID, "url": "not-a-url"}
